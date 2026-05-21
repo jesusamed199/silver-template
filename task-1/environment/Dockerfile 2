@@ -1,0 +1,43 @@
+# Shared Harbor image for submission-A independent steps (same layers as
+# steps/task-1/environment/Dockerfile). Build context: this directory
+# (bundles/submission-A/environment), which includes repo-1.zip when needed.
+#
+# Local runs that need host secrets (API keys, etc.): never COPY .env files into
+# the image; use runtime injection, e.g.
+#   docker run --env-file /path/to/silver/.env.local ...
+# Dockerfile.local in this directory is a symlink to this file for explicit -f Dockerfile.local.
+
+FROM us-docker.pkg.dev/afterqueryai/silver-repo-images/repo-1-2eel1:v3@sha256:9a04b138392fef841f3e3bc647e27a31a4c5556ce9ec07fcb7d7555f7fadf070
+
+USER root
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git \
+ && rm -rf /var/lib/apt/lists/*
+
+ENTRYPOINT []
+
+WORKDIR /app/repo-1
+
+# repo-1.zip often unpacks one extra directory deep (repo-1/repo-1/.git ...).
+RUN set -eu \
+ && if [ ! -d .git ] && [ -d repo-1/.git ]; then \
+      cp -a repo-1/. . && rm -rf repo-1 && chown -R 10001:10001 /app/repo-1; \
+    fi
+
+# Git as root: ensure git is on PATH for reset/apply (Kaniko reported git not found as pyawips).
+RUN set -e \
+ && git -C /app/repo-1 reset --hard 40ca29b62ed278538f923f39be449530b81bd9fa \
+ && git -C /app/repo-1 clean -fd \
+ && git -C /app/repo-1 checkout 40ca29b62ed278538f923f39be449530b81bd9fa \
+ && chown -R 10001:10001 /app/repo-1
+
+USER pyawips
+
+RUN pip install --no-cache-dir -r requirements.txt 2>/dev/null || true
+
+RUN pip install --no-cache-dir pytest jsonschema hypothesis
+
+RUN mkdir -p /logs/verifier
+
+CMD ["bash"]

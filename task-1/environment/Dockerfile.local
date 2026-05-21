@@ -1,0 +1,62 @@
+# Harbor / local builds without Artifact Registry: copy checked-in tree under repo-1/
+# (see bundles/submission-A/environment/repo-1/). Build context MUST be this directory.
+#
+# Zip-style nesting repo-1/repo-1/... is flattened to /app/repo-1.
+
+FROM python:3.11-slim-bookworm
+
+USER root
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd -g 10001 pyawips \
+ && useradd -u 10001 -g 10001 -m -s /bin/bash pyawips
+
+ENTRYPOINT []
+
+COPY repo-1 /tmp/repo-bundle
+RUN set -eu \
+ && rm -rf /tmp/repo-bundle/__MACOSX /tmp/repo-bundle/repo-1/__MACOSX 2>/dev/null || true \
+ && mkdir -p /app/repo-1 \
+ && if [ -d /tmp/repo-bundle/repo-1 ]; then cp -a /tmp/repo-bundle/repo-1/. /app/repo-1/; \
+    else cp -a /tmp/repo-bundle/. /app/repo-1/; fi \
+ && rm -rf /tmp/repo-bundle
+
+WORKDIR /app/repo-1
+
+RUN set -eu \
+ && if [ ! -d .git ] && [ -d repo-1/.git ]; then \
+      cp -a repo-1/. . && rm -rf repo-1; \
+    fi
+
+RUN set -eu \
+ && PIN=40ca29b62ed278538f923f39be449530b81bd9fa \
+ && cd /app/repo-1 \
+ && if git rev-parse --verify "${PIN}^{commit}" >/dev/null 2>&1 \
+      && git cat-file -e "${PIN}:pyawips/pyproject.toml" 2>/dev/null; then \
+      git reset --hard "$PIN" && git clean -fd && git checkout "$PIN"; \
+    fi \
+ && chown -R 10001:10001 /app/repo-1
+
+RUN set -eu \
+ && mkdir -p /work /work/data /app/repo-1/output /logs/verifier \
+ && ln -sfn /app/repo-1/pyawips /work/pyawips \
+ && if [ -f /app/repo-1/pyawips/tests/fixtures/nonconvsigmet_sample.txt ]; then \
+      ln -sfn /app/repo-1/pyawips/tests/fixtures/nonconvsigmet_sample.txt \
+        /work/data/nonconvsigmet_corpus.txt; \
+    fi \
+ && ln -sfn /app/repo-1/output /work/output \
+ && chmod 1777 /logs /logs/verifier
+
+USER pyawips
+ENV PATH=/home/pyawips/.local/bin:${PATH}
+WORKDIR /app/repo-1
+
+RUN pip install --no-cache-dir -r requirements.txt 2>/dev/null \
+ || pip install --no-cache-dir -r pyawips/requirements.txt
+
+RUN pip install --no-cache-dir -e ./pyawips
+
+RUN pip install --no-cache-dir pytest jsonschema hypothesis
